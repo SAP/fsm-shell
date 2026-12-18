@@ -857,10 +857,90 @@ ShellSdk provide a set of features which are specifically designed to allow comm
 
 - ### ERROR
 
-  Will be emitted in response to any of request events in case if error occurs during handling the event.
+  Emitted in response to any request event when an error occurs during handling. Two versions of this event exist simultaneously:
+
+<!-- tabs:start -->
+
+#### **Version 2 (recommended)**
+
+```
+SHELL_EVENTS.Version2.ERROR
+```
+
+Carries a typed `ErrorPayload` object that includes a `traceId` matching the `EmitReceipt` returned by the originating `emit()` call. Use this version when you need to correlate an error back to a specific request.
+
+- Response payload
+
+  type: `ErrorPayload`
 
   ```typescript
-  shellSdk.on(SHELL_EVENTS.ERROR, (error) => {});
+  {
+    traceId?: string;   // matches the traceId in the EmitReceipt returned by emit()
+    message?: string;   // human-readable error description
+    errorType?: string; // optional machine-readable error classification
+    [key: string]: unknown; // additional fields may be present
+  }
+  ```
+
+  Example:
+
+  ```typescript
+  const { traceId } = shellSdk.emit(SHELL_EVENTS.Version1.GET_PERMISSIONS, {
+    objectName: 'ServiceCall',
+  });
+
+  shellSdk.on(SHELL_EVENTS.Version2.ERROR, (error: ErrorPayload) => {
+    if (error.traceId === traceId) {
+      // This error belongs to the GET_PERMISSIONS request above
+      console.error('Permission request failed:', error.message);
+    }
+  });
+  ```
+
+#### **Version 1 (legacy)**
+
+```
+SHELL_EVENTS.ERROR
+```
+
+The original unversioned error event. Its payload is a plain string. This event continues to be emitted unchanged — no migration is required. It will be marked `@deprecated` in a future release once all consumers have migrated to `Version2.ERROR`.
+
+  Example:
+
+  ```typescript
+  shellSdk.on(SHELL_EVENTS.ERROR, (error) => {
+    // error is a plain string, e.g. "Error: handler not found"
+    console.error('Shell error:', error);
+  });
+  ```
+
+<!-- tabs:end -->
+
+- ### EmitReceipt
+
+  Every call to `emit()` now returns an `EmitReceipt` object. It bundles the trace ID together with the event type and a send timestamp so that callers have full context about every emit call.
+
+  ```typescript
+  export interface EmitReceipt {
+    traceId: string;        // UUID v4, unique per emit() call
+    eventType: EventType;   // the event type that was emitted
+    sendTimestamp: Date;    // timestamp at the moment emit() was called
+  }
+  ```
+
+  Callers that only need the trace ID can destructure:
+
+  ```typescript
+  const { traceId } = shellSdk.emit(SHELL_EVENTS.Version1.GET_PERMISSIONS, {
+    objectName: 'ServiceCall',
+  });
+  ```
+
+  Callers that do not need the trace ID are unaffected — the return value can be silently ignored.
+
+  ```typescript
+  // existing call sites continue to work without any change
+  shellSdk.emit(SHELL_EVENTS.Version1.GET_PERMISSIONS, { objectName: 'ServiceCall' });
   ```
 
 ## Events versioning

@@ -13,5 +13,6 @@ export interface DebugEvent<T> {
   to?: string[];
   from?: string[];
   trace?: TraceEntry[];
+  traceId?: string;
   payload: T;
 }

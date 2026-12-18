@@ -9,6 +9,7 @@ import {
   EventValidationConfiguration,
 } from './validation/schemas/validation-configuration';
 import { PayloadValidationError } from './validation/payload-validation-error';
+import { EmitReceipt } from './models/emit-receipt.model';
 
 export type ValidationMode = 'host' | 'client';
 
@@ -51,7 +52,7 @@ export class ShellSdk {
   private eventValidationConfiguration: EventValidationConfiguration;
 
   private postMessageHandler:
-    | (<T>(type: EventType, value: T, to?: string[]) => void)
+    | (<T>(type: EventType, value: T, to?: string[], traceId?: string) => void)
     | undefined;
 
   // tslint:disable-next-line
@@ -266,10 +267,12 @@ export class ShellSdk {
     this.removeViewStateSubscriber(key, subscriber);
   };
 
-  public emit<T>(type: EventType, value: T, to?: string[]) {
+  public emit<T>(type: EventType, value: T, to?: string[], traceId?: string): EmitReceipt {
     if (!this.postMessageHandler) {
       throw new Error("ShellSdk wasn't initialized, message handler not set.");
     }
+
+    const resolvedTraceId = traceId ?? uuidv4();
 
     if (!!this.validator && !!this.eventValidationConfiguration[type]) {
       const validationConfig =
@@ -293,7 +296,8 @@ export class ShellSdk {
     }
 
     // Only root can send a message to a specific node
-    this.postMessageHandler(type, value, this.isRoot ? to : undefined);
+    this.postMessageHandler(type, value, this.isRoot ? to : undefined, resolvedTraceId);
+    return { traceId: resolvedTraceId, eventType: type, sendTimestamp: new Date() };
   }
 
   public setViewState(key: string, value: any) {
@@ -329,7 +333,7 @@ export class ShellSdk {
   }
 
   private initMessageApi() {
-    this.postMessageHandler = <T>(type: EventType, value: T, to?: string[]) => {
+    this.postMessageHandler = <T>(type: EventType, value: T, to?: string[], traceId?: string) => {
       if (!this.target) {
         throw new Error("ShellSdk wasn't initialized, target is missing.");
       }
@@ -348,8 +352,8 @@ export class ShellSdk {
             },
           ];
 
-      this.debugger.traceEvent('outgoing', type, value, { to, trace }, true);
-      this.target.postMessage({ type, value, to, trace }, this.origin);
+      this.debugger.traceEvent('outgoing', type, value, { to, trace, traceId }, true);
+      this.target.postMessage({ type, value, to, trace, traceId }, this.origin);
     };
     this.winRef.addEventListener('message', this.onMessage);
   }
@@ -401,6 +405,7 @@ export class ShellSdk {
       from?: string[];
       to?: string[];
       trace?: TraceEntry[];
+      traceId?: string;
     };
 
     // we ignore LOADING SUCCESS as it is handled by the outlet component itself
@@ -539,7 +544,7 @@ export class ShellSdk {
                 'outgoing',
                 payload.type,
                 payload.value,
-                { from, trace: forwardingTrace },
+                { from, trace: forwardingTrace, traceId: payload.traceId },
                 true
               );
               this.target.postMessage(
@@ -548,6 +553,7 @@ export class ShellSdk {
                   value: payload.value,
                   from,
                   trace: forwardingTrace,
+                  traceId: payload.traceId,
                 },
                 this.origin
               );
@@ -622,7 +628,7 @@ export class ShellSdk {
           'outgoing',
           payload.type,
           payload.value,
-          { to: payload.to },
+          { to: payload.to, traceId: payload.traceId },
           true
         );
         this.outletsMap.forEach((value, key) => {
@@ -636,6 +642,7 @@ export class ShellSdk {
                 type: payload.type,
                 value: payload.value,
                 to: payload.to.filter((id) => id !== value.uuid),
+                traceId: payload.traceId,
               },
               this.origin
             );
@@ -676,7 +683,7 @@ export class ShellSdk {
       'incoming',
       payload.type,
       payload.value,
-      { from: payload.from, trace },
+      { from: payload.from, trace, traceId: payload.traceId },
       !!subscribers
     );
 
@@ -701,7 +708,8 @@ export class ShellSdk {
             ? null
             : payload.from,
           event,
-          trace
+          trace,
+          payload.traceId
         );
       }
     }

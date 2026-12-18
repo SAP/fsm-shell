@@ -71,3 +71,6 @@ export { TraceEntry } from './trace/trace-entry.model';
 export { CloudStorageKey } from './cloud-storage/cloud-storage-key.model';
 
 export { ValidationMode } from '../ShellSdk';
+
+export { ErrorPayload } from './error/error-payload.model';
+export { EmitReceipt } from './emit-receipt.model';

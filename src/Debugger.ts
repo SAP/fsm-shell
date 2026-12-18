@@ -11,6 +11,7 @@ interface Routing {
   to?: string[];
   from?: string[];
   trace?: TraceEntry[];
+  traceId?: string;
 }
 
 const FSM_SHELL_DEBUG_KEY = 'cs.fsm-shell.debug';
@@ -48,6 +49,7 @@ export class Debugger {
         to: routing.to,
         from: routing.from,
         trace: routing.trace,
+        traceId: routing.traceId,
         payload,
       };
       this.logEvent(debugEvent);

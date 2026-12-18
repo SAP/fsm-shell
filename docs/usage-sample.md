@@ -52,7 +52,19 @@
 
 - ## Sending event to the shell host application
 
-  event to the shell host should be sent by using _emit_ method from _ShellSdk_
+  event to the shell host should be sent by using _emit_ method from _ShellSdk_.
+
+  `emit()` returns an `EmitReceipt` object containing a `traceId` (UUID v4), the event type, and a send timestamp. The `traceId` can be used to correlate the response — including error responses — back to this specific call.
+
+  ```typescript
+  const { traceId } = shellSdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, {
+    clientIdentifier: '<your-app-client-identifier>',
+    clientSecret: '<your-app-client-secret>',
+  });
+  // traceId is a UUID string, e.g. "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+  ```
+
+  Existing call sites that do not capture the return value continue to work without any change.
 
   ```typescript
   shellSdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, {
@@ -92,7 +104,11 @@
 
 - ## Subscribing to errors coming from shell host application
 
-  We highly recommend to include this event to your application, because it is the main way to catch errors communicated from the Shell.
+  We highly recommend to include error handling in your application, because it is the main way to catch errors communicated from the Shell.
+
+  ### Basic error handling (legacy)
+
+  `SHELL_EVENTS.ERROR` fires for any request that the Shell cannot fulfill. Its payload is a plain string. This event is unchanged and continues to work exactly as before.
 
   ```typescript
   shellSdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, {
@@ -101,22 +117,67 @@
   });
 
   shellSdk.on(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, handler);
-  shellSdk.on(SHELL_EVENTS.ERROR, errorhandler);
+  shellSdk.on(SHELL_EVENTS.ERROR, errorHandler);
 
   const handler = (context, origin) => {
-    // Will be not triggered in case of an error
+    // Will not be triggered in case of an error
   };
 
-  const errorhandler = (error) => {
-    // Error with information of the failed event sent to Shell
+  const errorHandler = (error) => {
+    // error is a plain string — no information about which request caused it
+    console.error('Shell error:', error);
   };
   ```
 
-  A proper error handling should include :
+  ### Correlated error handling with `Version2.ERROR` (recommended)
+
+  `SHELL_EVENTS.Version2.ERROR` carries a typed `ErrorPayload` whose `traceId` matches the `EmitReceipt` returned by the originating `emit()` call. This allows you to associate each error with the exact request that caused it — even when multiple concurrent requests of the same type are in-flight.
+
+  Both error events are always emitted together, so migrating to `Version2.ERROR` does not require removing the existing `SHELL_EVENTS.ERROR` handler.
+
+  ```typescript
+  import { SHELL_EVENTS, ErrorPayload } from 'fsm-shell';
+
+  // Capture the traceId when emitting the request
+  const { traceId } = shellSdk.emit(SHELL_EVENTS.Version1.GET_PERMISSIONS, {
+    objectName: 'ServiceCall',
+  });
+
+  // Handle the success response as usual
+  shellSdk.on(SHELL_EVENTS.Version1.GET_PERMISSIONS, (permissions) => {
+    applyPermissions(permissions);
+  });
+
+  // Handle errors with exact correlation — only acts when this specific request failed
+  shellSdk.on(SHELL_EVENTS.Version2.ERROR, (error: ErrorPayload) => {
+    if (error.traceId !== traceId) {
+      return; // belongs to a different request — ignore
+    }
+    console.error(`GET_PERMISSIONS failed: ${error.message}`);
+    notifyUser('Could not load permissions. Please try again.');
+  });
+  ```
+
+  When two concurrent requests of the same type are in-flight, each is fully disambiguated by its own `traceId`:
+
+  ```typescript
+  const receiptA = shellSdk.emit(SHELL_EVENTS.Version1.GET_PERMISSIONS, { objectName: 'ServiceCall' });
+  const receiptB = shellSdk.emit(SHELL_EVENTS.Version1.GET_PERMISSIONS, { objectName: 'Activity' });
+
+  shellSdk.on(SHELL_EVENTS.Version2.ERROR, (error: ErrorPayload) => {
+    if (error.traceId === receiptA.traceId) {
+      handleServiceCallPermissionError(error);
+    } else if (error.traceId === receiptB.traceId) {
+      handleActivityPermissionError(error);
+    }
+  });
+  ```
+
+  A proper error handling should include:
 
   - User notification that an error happened.
-  - Wait time before the same event (error causing) is send again to Shell.
-  - Limit amount of retry. When the same error happens again and again, don't continue to call the event in an infinity loop.
+  - Wait time before the same event (error causing) is sent again to Shell.
+  - Limit amount of retries. When the same error happens again and again, don't continue to call the event in an infinite loop.
 
   Missing proper error handling can result in too many (misuse) API calls.
   In worst case such a violation can result in deactivation of the extension.

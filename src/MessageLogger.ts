@@ -5,10 +5,11 @@ import { EventType } from './ShellEvents';
 interface FilterOptions {
   type?: EventType[] | EventType,
   direction?: EventDirection,
-  component: string | string[],
-  handled: boolean,
-  from: Date,
-  to: Date
+  component?: string | string[],
+  handled?: boolean,
+  from?: Date,
+  to?: Date,
+  traceId?: string,
 }
 
 export class MessageLogger {
@@ -75,6 +76,10 @@ export class MessageLogger {
       }
 
       if (options.to && options.to < message.timestamp) {
+        return false;
+      }
+
+      if (options.traceId && options.traceId !== message.traceId) {
         return false;
       }
 

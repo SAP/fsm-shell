@@ -2,6 +2,7 @@
 // MANUAL CHANGES TO THIS FILE WILL BE OVERWRITTEN !!!
 
 export const SHELL_VERSION_INFO = {
-  VERSION: 'Will-Be-Replaced-During-Build',
-  BUILD_TS: 'Will-Be-Replaced-During-Build',
+VERSION : '1.28.0',
+BUILD_TS: '2026-12-11T15:32:03.956Z'
 };
+
