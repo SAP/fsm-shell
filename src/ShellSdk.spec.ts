@@ -981,4 +981,338 @@ describe('Shell Sdk', () => {
       expect(isError).toEqual(true);
     });
   });
+
+  describe('traceId', () => {
+    const UUID_V4_REGEX =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+    describe('emit()', () => {
+      it('should return an EmitReceipt with traceId, eventType and sendTimestamp', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+
+        const before = Date.now();
+        const receipt = sdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, data);
+        const after = Date.now();
+
+        expect(receipt.traceId).toMatch(UUID_V4_REGEX);
+        expect(receipt.eventType).toBe(SHELL_EVENTS.Version1.REQUIRE_CONTEXT);
+        expect(receipt.sendTimestamp instanceof Date).toBe(true);
+        expect(receipt.sendTimestamp.getTime()).toBeGreaterThanOrEqual(before);
+        expect(receipt.sendTimestamp.getTime()).toBeLessThanOrEqual(after);
+      });
+
+      it('should generate a different traceId for each emit call', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+
+        const receiptA = sdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, data);
+        const receiptB = sdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, data);
+
+        expect(receiptA.traceId).not.toBe(receiptB.traceId);
+      });
+
+      it('should include the generated traceId in the postMessage envelope', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+
+        const receipt = sdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, data);
+
+        sinon.assert.calledOnce(sdkTarget.postMessage);
+        const envelope = sdkTarget.postMessage.getCall(0).args[0];
+        expect(envelope.traceId).toBe(receipt.traceId);
+        expect(envelope.type).toBe(SHELL_EVENTS.Version1.REQUIRE_CONTEXT);
+        expect(envelope.value).toBe(data);
+      });
+
+      it('should use a caller-supplied traceId instead of generating one', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+        const customTraceId = 'custom-trace-id-1234';
+
+        const receipt = sdk.emit(
+          SHELL_EVENTS.Version1.REQUIRE_CONTEXT,
+          data,
+          undefined,
+          customTraceId
+        );
+
+        expect(receipt.traceId).toBe(customTraceId);
+        expect(sdkTarget.postMessage.getCall(0).args[0].traceId).toBe(
+          customTraceId
+        );
+      });
+
+      it('should include traceId when emitting as root with a `to` list', () => {
+        const rootTarget: any = null;
+        sdk = ShellSdk.init(rootTarget, sdkOrigin, windowMock);
+        const rootPostMessage = sinon.stub();
+        sdk.setTarget({ postMessage: rootPostMessage } as any, sdkOrigin);
+
+        const receipt = sdk.emit(
+          SHELL_EVENTS.Version1.REQUIRE_CONTEXT,
+          data,
+          ['outlet-uuid']
+        );
+
+        const envelope = rootPostMessage.getCall(0).args[0];
+        expect(envelope.to).toEqual(['outlet-uuid']);
+        expect(envelope.traceId).toBe(receipt.traceId);
+      });
+
+      it('should not post a message nor return a receipt when validation fails', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+        sdk.setValidator({
+          getValidationFunction: () => () => ({
+            isValid: false,
+            error: new Error('invalid'),
+          }),
+        });
+
+        let receipt: any;
+        expect(() => {
+          receipt = sdk.emit(SHELL_EVENTS.Version1.REQUIRE_AUTHENTICATION, {
+            key: 'value',
+          });
+        }).toThrow();
+
+        expect(receipt).toBeUndefined();
+        sinon.assert.notCalled(sdkTarget.postMessage);
+      });
+    });
+
+    describe('subscriber dispatch', () => {
+      it('should pass the incoming traceId as 6th argument to subscribers', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+        const subscriber = sinon.spy();
+        sdk.on(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, subscriber);
+
+        windowMockCallback({
+          data: {
+            type: SHELL_EVENTS.Version1.REQUIRE_CONTEXT,
+            value: { message: 'test data' },
+            traceId: 'trace-abc',
+          },
+        });
+
+        sinon.assert.calledOnce(subscriber);
+        const args = subscriber.getCall(0).args;
+        expect(args.length).toBe(6);
+        expect(args[0]).toEqual({ message: 'test data' });
+        expect(args[5]).toBe('trace-abc');
+      });
+
+      it('should pass undefined as 6th argument when the message has no traceId', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+        const subscriber = sinon.spy();
+        sdk.on(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, subscriber);
+
+        windowMockCallback({
+          data: {
+            type: SHELL_EVENTS.Version1.REQUIRE_CONTEXT,
+            value: { message: 'test data' },
+          },
+        });
+
+        sinon.assert.calledOnce(subscriber);
+        expect(subscriber.getCall(0).args[5]).toBeUndefined();
+      });
+
+      it('should keep working for subscribers that declare fewer than 6 parameters', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+        let receivedValue: any;
+        sdk.on(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, (value) => {
+          receivedValue = value;
+        });
+
+        windowMockCallback({
+          data: {
+            type: SHELL_EVENTS.Version1.REQUIRE_CONTEXT,
+            value: { message: 'legacy' },
+            traceId: 'trace-abc',
+          },
+        });
+
+        expect(receivedValue).toEqual({ message: 'legacy' });
+      });
+
+      it('should deliver the traceId to a Version2.ERROR subscriber for correlation', () => {
+        sdk = ShellSdk.init(null as any as Window, sdkOrigin, windowMock);
+        const receipt = { traceId: 'request-trace-id' };
+        let correlatedError: any;
+
+        sdk.on(
+          SHELL_EVENTS.Version2.ERROR,
+          (error, _origin, _from, _event, _trace, traceId) => {
+            if (traceId === receipt.traceId) {
+              correlatedError = error;
+            }
+          }
+        );
+
+        windowMockCallback({
+          data: {
+            type: SHELL_EVENTS.Version2.ERROR,
+            value: { message: 'Permission denied', traceId: 'request-trace-id' },
+            traceId: 'request-trace-id',
+          },
+          source: { postMessage: () => {} },
+          origin: ORIGIN1,
+        });
+
+        expect(correlatedError).toEqual({
+          message: 'Permission denied',
+          traceId: 'request-trace-id',
+        });
+      });
+
+      it('should not deliver Version2.ERROR to subscribers of the legacy ERROR event', () => {
+        sdk = ShellSdk.init(null as any as Window, sdkOrigin, windowMock);
+        const legacySubscriber = sinon.spy();
+        const v2Subscriber = sinon.spy();
+        sdk.on(SHELL_EVENTS.ERROR, legacySubscriber);
+        sdk.on(SHELL_EVENTS.Version2.ERROR, v2Subscriber);
+
+        windowMockCallback({
+          data: {
+            type: SHELL_EVENTS.Version2.ERROR,
+            value: { message: 'boom' },
+            traceId: 'trace-1',
+          },
+          source: { postMessage: () => {} },
+          origin: ORIGIN1,
+        });
+
+        sinon.assert.notCalled(legacySubscriber);
+        sinon.assert.calledOnce(v2Subscriber);
+      });
+    });
+
+    describe('forwarding through intermediary nodes', () => {
+      it('should forward the traceId upwards when relaying a message from an outlet', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+        const MOCK_IFRAME: any = {
+          src: ORIGIN1,
+          contentWindow: 'mock-window',
+        };
+        sdk.registerOutlet(MOCK_IFRAME, 'outlet');
+
+        windowMockCallback({
+          data: {
+            type: SHELL_EVENTS.Version1.GET_PERMISSIONS,
+            value: { objectName: 'test' },
+            traceId: 'trace-upward',
+          },
+          source: 'mock-window',
+          origin: ORIGIN1,
+        });
+
+        sinon.assert.calledOnce(sdkTarget.postMessage);
+        expect(sdkTarget.postMessage.getCall(0).args[0].traceId).toBe(
+          'trace-upward'
+        );
+      });
+
+      it('should not invent a traceId when relaying a message that has none (old SDK)', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+        const MOCK_IFRAME: any = {
+          src: ORIGIN1,
+          contentWindow: 'mock-window',
+        };
+        sdk.registerOutlet(MOCK_IFRAME, 'outlet');
+
+        windowMockCallback({
+          data: {
+            type: SHELL_EVENTS.Version1.GET_PERMISSIONS,
+            value: { objectName: 'test' },
+          },
+          source: 'mock-window',
+          origin: ORIGIN1,
+        });
+
+        sinon.assert.calledOnce(sdkTarget.postMessage);
+        expect(sdkTarget.postMessage.getCall(0).args[0].traceId).toBeUndefined();
+      });
+
+      it('should forward the traceId downwards on the return path to the addressed outlet', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock);
+        const outletPostMessage = sinon.stub();
+        const MOCK_IFRAME: any = {
+          src: ORIGIN1,
+          contentWindow: { postMessage: outletPostMessage },
+        };
+        sdk.registerOutlet(MOCK_IFRAME, 'outlet');
+        const outletUuid = (sdk as any).outletsMap.get(MOCK_IFRAME).uuid;
+
+        // response travelling back from the parent (event.source === target)
+        windowMockCallback({
+          data: {
+            type: SHELL_EVENTS.Version2.ERROR,
+            value: { message: 'boom' },
+            to: [outletUuid, 'next-hop-uuid'],
+            traceId: 'trace-downward',
+          },
+          source: sdkTarget,
+          origin: sdkOrigin,
+        });
+
+        sinon.assert.calledOnce(outletPostMessage);
+        const forwarded = outletPostMessage.getCall(0).args[0];
+        expect(forwarded.type).toBe(SHELL_EVENTS.Version2.ERROR);
+        expect(forwarded.traceId).toBe('trace-downward');
+        expect(forwarded.to).toEqual(['next-hop-uuid']);
+      });
+    });
+
+    describe('debug logging', () => {
+      let consoleLogStub: sinon.SinonStub;
+
+      beforeEach(() => {
+        consoleLogStub = sinon.stub(console, 'log');
+        windowMock.localStorage = {
+          getItem: sinon.stub().returns('shell-host'),
+        };
+      });
+
+      afterEach(() => {
+        consoleLogStub.restore();
+      });
+
+      it('should record the traceId of outgoing events in the debug log', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock, 'shell-host');
+
+        const receipt = sdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, data);
+
+        const logged = windowMock.fsmShellMessageLogger.all();
+        expect(logged.length).toBe(1);
+        expect(logged[0].direction).toBe('outgoing');
+        expect(logged[0].traceId).toBe(receipt.traceId);
+      });
+
+      it('should record the traceId of incoming events in the debug log', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock, 'shell-host');
+
+        windowMockCallback({
+          data: {
+            type: SHELL_EVENTS.Version1.REQUIRE_CONTEXT,
+            value: { message: 'test data' },
+            traceId: 'trace-incoming',
+          },
+        });
+
+        const logged = windowMock.fsmShellMessageLogger.all();
+        expect(logged[0].direction).toBe('incoming');
+        expect(logged[0].traceId).toBe('trace-incoming');
+      });
+
+      it('should make logged events filterable by traceId', () => {
+        sdk = ShellSdk.init(sdkTarget, sdkOrigin, windowMock, 'shell-host');
+
+        const receiptA = sdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, data);
+        sdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, data);
+
+        const filtered = windowMock.fsmShellMessageLogger.filter({
+          traceId: receiptA.traceId,
+        });
+        expect(filtered.length).toBe(1);
+        expect(filtered[0].traceId).toBe(receiptA.traceId);
+      });
+    });
+  });
 });

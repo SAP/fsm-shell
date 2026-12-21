@@ -876,7 +876,7 @@ Carries a typed `ErrorPayload` object that includes a `traceId` matching the `Em
   ```typescript
   {
     traceId?: string;   // matches the traceId in the EmitReceipt returned by emit()
-    message?: string;   // human-readable error description
+    message: string;    // human-readable error description
     errorType?: string; // optional machine-readable error classification
     [key: string]: unknown; // additional fields may be present
   }

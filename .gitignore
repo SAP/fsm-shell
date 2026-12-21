@@ -70,6 +70,7 @@ release
 
 # version output
 version.txt
+src/ShellVersionInfo.ts
 
 # bamboo reporter output
 mocha.json
