@@ -28,6 +28,7 @@ export type EventType =
   | 'V1.MODAL.OPEN'
   | 'V1.MODAL.CLOSE'
   | 'V2.MODAL.OPEN'
+  | 'V2.ERROR'
   | string;
 
 export const SHELL_EVENTS = {
@@ -69,6 +70,7 @@ export const SHELL_EVENTS = {
       OPEN: 'V2.MODAL.OPEN',
     },
     REQUIRE_PERMISSIONS: 'V2.REQUIRE_PERMISSIONS',
+    ERROR: 'V2.ERROR',
   },
   Version3: {
     GET_PERMISSIONS: 'V3.GET_PERMISSIONS',

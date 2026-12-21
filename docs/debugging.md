@@ -51,6 +51,16 @@ Filtering options object may include following keys:
 | handled   | boolean            | `true` or `false`              | include only events handled by component (component may have no handlers set for specific event type and ignore some events) |
 | from      | Date               | valid Date object              | include only events tracked since spcified moment in time                                                                    |
 | to        | Date               | valid Date object              | include only events tracked before spcified moment in time                                                                   |
+| traceId   | string             | UUID string                    | include only events that carry this exact traceId (matches the value in the `EmitReceipt` returned by `emit()`)              |
+
+Each logged `DebugEvent` entry also includes a `traceId` field (a UUID string) when one was present on the message. The `traceId` matches the value returned in the `EmitReceipt` from the originating `emit()` call, so you can filter the debug log for all events belonging to a single request:
+
+```javascript
+const { traceId } = shellSdk.emit(SHELL_EVENTS.Version1.REQUIRE_CONTEXT, payload);
+
+// later — find every hop that carried this request
+window.fsmShellMessageLogger.filter({ traceId });
+```
 
 #### Example
 
